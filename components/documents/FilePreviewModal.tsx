@@ -43,7 +43,7 @@ import {
 } from 'lucide-react';
 import { ProjectFile } from '@/lib/construction-planning/types';
 import { getProjectDocumentPdfUrl } from '@/lib/construction-planning/project-document-pdf';
-import { resolveFileUrl, extractStoragePath, downloadProjectFile } from '@/lib/supabase/project-files';
+import { resolveFileUrl, extractStoragePath, downloadProjectFile, replaceProjectFileBinary } from '@/lib/supabase/project-files';
 import { 
   ProjectSubDocument, 
   fetchSubDocuments, 
@@ -67,6 +67,7 @@ interface FilePreviewModalProps {
   initialTab?: 'viewer' | 'subdocs' | 'details';
   currentUserEmail?: string;
   onSubDocsCountChange?: () => void;
+  onFileReplaced?: (updatedFile: ProjectFile) => void;
 }
 
 // Sample BOQ items for spreadsheet in-app view
@@ -94,9 +95,13 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
   initialTab = 'viewer',
   currentUserEmail = 'admin@gmail.com',
   onSubDocsCountChange,
+  onFileReplaced,
 }) => {
   const [activeTab, setActiveTab] = useState<'viewer' | 'subdocs' | 'details'>(initialTab);
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [isReplacingFile, setIsReplacingFile] = useState(false);
+  const [replaceFileError, setReplaceFileError] = useState<string | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
 
@@ -481,6 +486,10 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
       return;
     }
 
+    setActiveTab(initialTab);
+    setPdfBlobUrl(null);
+    setReplaceFileError(null);
+
     if (file.file_type === 'pdf') {
       try {
         const url = getProjectDocumentPdfUrl(file);
@@ -489,7 +498,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
         console.error('Failed to get PDF URL:', err);
       }
     }
-  }, [file, isOpen]);
+  }, [file, isOpen, initialTab]);
 
   // Load and parse real spreadsheet / CSV from storage or fallback to sample
   useEffect(() => {
@@ -771,6 +780,54 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
               </button>
             )}
 
+            <input
+              ref={replaceFileInputRef}
+              type="file"
+              className="hidden"
+              onChange={async (e) => {
+                const picked = e.target.files?.[0];
+                e.target.value = '';
+                if (!picked || !file) return;
+                setIsReplacingFile(true);
+                setReplaceFileError(null);
+                try {
+                  const res = await replaceProjectFileBinary(file, picked);
+                  if (res.data && !res.error) {
+                    onFileReplaced?.(res.data);
+                  } else {
+                    setReplaceFileError(res.error || 'Failed to re-upload file');
+                  }
+                } finally {
+                  setIsReplacingFile(false);
+                }
+              }}
+            />
+
+            <button
+              type="button"
+              disabled={isReplacingFile}
+              onClick={() => replaceFileInputRef.current?.click()}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors shadow-xs cursor-pointer disabled:opacity-50 ${
+                !file.file_url || file.file_url.startsWith('blob:')
+                  ? 'bg-amber-500 hover:bg-amber-600 text-white'
+                  : 'bg-white border border-slate-200 hover:border-purple-300 text-slate-700 hover:text-purple-700'
+              }`}
+              title="Re-upload or replace the file in cloud storage"
+            >
+              {isReplacingFile ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <UploadCloud className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {isReplacingFile
+                  ? 'Uploading...'
+                  : !file.file_url || file.file_url.startsWith('blob:')
+                  ? 'Re-upload File'
+                  : 'Replace'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={handleDownload}
@@ -790,6 +847,29 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Expired Blob / Missing File Re-upload Banner */}
+        {(!file.file_url || file.file_url.startsWith('blob:') || replaceFileError) && (
+          <div className="bg-amber-50 border-b border-amber-200 px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 shrink-0">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                {replaceFileError
+                  ? replaceFileError
+                  : 'This old record has an expired browser link (file was not in cloud storage). Click Re-upload File to attach the original PDF/DWG.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={isReplacingFile}
+              onClick={() => replaceFileInputRef.current?.click()}
+              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs transition-colors shadow-xs cursor-pointer shrink-0 disabled:opacity-50"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>{isReplacingFile ? 'Uploading...' : 'Re-upload File'}</span>
+            </button>
+          </div>
+        )}
 
         {/* Recycle Bin Warning Banner if file is deleted */}
         {file.is_deleted && (
@@ -885,6 +965,14 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
                         Reset View
                       </button>
 
+                      {(!file.file_url || file.file_url.startsWith('blob:')) && (
+                        <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                          {file.file_url?.startsWith('blob:')
+                            ? 'Expired Blob Link — Please Re-upload PDF'
+                            : 'Summary PDF (Original file missing in storage)'}
+                        </span>
+                      )}
+
                       {pdfBlobUrl && (
                         <button
                           type="button"
@@ -930,7 +1018,8 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
                           <div className="absolute inset-0 z-30 bg-transparent" />
                         )}
                         <iframe
-                          src={`${pdfBlobUrl}#toolbar=1`}
+                          key={`${file.id}-${pdfBlobUrl}`}
+                          src={pdfBlobUrl.startsWith('data:') ? pdfBlobUrl : `${pdfBlobUrl}#toolbar=1`}
                           className="w-full h-full rounded-xl border-none"
                           title={file.title}
                         />

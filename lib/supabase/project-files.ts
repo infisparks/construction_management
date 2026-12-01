@@ -585,3 +585,47 @@ export async function updateProjectFileDate(
     return { error: err?.message || 'Unexpected error updating document date' };
   }
 }
+
+/**
+ * Re-upload / replace the binary file for an existing `project_files` record,
+ * saving the clean relative storage path in `file_url` while keeping metadata & date intact.
+ */
+export async function replaceProjectFileBinary(
+  fileRecord: ProjectFile,
+  newFile: File
+): Promise<{ data: ProjectFile | null; error: string | null }> {
+  try {
+    const { publicUrl, filePath } = await uploadFileToStorage(
+      newFile,
+      fileRecord.project_id || 'general'
+    );
+
+    const { data, error } = await supabase
+      .from('project_files')
+      .update({
+        file_url: filePath,
+        file_name: newFile.name,
+        file_size: newFile.size,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', fileRecord.id)
+      .select('*, project:projects(id, serial_no, name)')
+      .single();
+
+    if (error || !data) {
+      return { data: null, error: error?.message || 'Failed to update file record' };
+    }
+
+    const cleanPath = extractStoragePath(data.file_url);
+    return {
+      data: {
+        ...data,
+        storage_path: cleanPath || undefined,
+        file_url: cleanPath ? resolveFileUrl(cleanPath) : publicUrl,
+      } as ProjectFile,
+      error: null,
+    };
+  } catch (err: any) {
+    return { data: null, error: err?.message || 'Failed to re-upload file' };
+  }
+}

@@ -1637,6 +1637,12 @@ export const FilesArchiveView: React.FC<FilesArchiveViewProps> = ({
                             <span className="text-[11px] text-slate-400 font-mono block truncate">
                               {file.file_name}
                             </span>
+                            {(!file.file_url || file.file_url.startsWith('blob:')) && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md mt-1 mr-1">
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                <span>Needs Re-upload</span>
+                              </span>
+                            )}
                             {Boolean(subDocsCounts[file.id]) && (
                               <button
                                 type="button"
@@ -2379,6 +2385,14 @@ export const FilesArchiveView: React.FC<FilesArchiveViewProps> = ({
         currentUserEmail={userEmail}
         onSubDocsCountChange={loadSubDocsCounts}
         onToggleStar={handleToggleStar}
+        onFileReplaced={(updated) => {
+          setActiveFiles((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
+          setPreviewFile(updated);
+          setToastMessage({
+            text: `Re-uploaded "${updated.file_name}" to cloud storage!`,
+            type: 'success',
+          });
+        }}
         onDeleteFile={(f) => {
           setIsPreviewOpen(false);
           handleInitiateDelete(f);

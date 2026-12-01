@@ -203,12 +203,38 @@ export function generateProjectDocumentPdf(file: ProjectFile): jsPDF {
 }
 
 /**
+ * Convert a base64 data URL into a Blob URL so browsers render PDFs reliably in iframes and new tabs.
+ */
+function dataUrlToBlobUrl(dataUrl: string): string {
+  try {
+    const [header, base64] = dataUrl.split(',');
+    if (!base64) return dataUrl;
+    const mimeMatch = header.match(/data:([^;]+)/);
+    const mime = mimeMatch ? mimeMatch[1] : 'application/pdf';
+    const binary = atob(base64);
+    const len = binary.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  } catch {
+    return dataUrl;
+  }
+}
+
+/**
  * Get direct Blob URL or dynamically resolved storage URL for previewing this file.
  */
 export function getProjectDocumentPdfUrl(file: ProjectFile): string {
   const resolved = resolveFileUrl(file.file_url);
-  if (resolved && (resolved.startsWith('http://') || resolved.startsWith('https://') || resolved.startsWith('data:'))) {
-    return resolved;
+  if (resolved) {
+    if (resolved.startsWith('data:')) {
+      return dataUrlToBlobUrl(resolved);
+    }
+    if (resolved.startsWith('http://') || resolved.startsWith('https://') || resolved.startsWith('blob:')) {
+      return resolved;
+    }
   }
   const doc = generateProjectDocumentPdf(file);
   const blob = doc.output('blob');
